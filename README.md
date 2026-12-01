@@ -47,9 +47,7 @@ commands from the root directory of the repository:
     pip3 install --user wheel
     pip3 install --user -e ./
 
-Running `dictmaster` then starts a graphical user interface if your operating system comes with GTK3 and `PyGObject`.
-Otherwise, the software will fall back to using the command line interface.
-Actually, many features are exclusively available through the command line which is used as follows:
+This project uses the command line interface:
 
     dictmaster PLUGIN_NAME
 

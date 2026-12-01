@@ -16,7 +16,6 @@ setup(
     ],
     keywords='dictionary language download',
     packages=find_packages(),
-    package_data={'': ['*.glade']},
     install_requires=[
         "pyquery",
         "beautifulsoup4",
