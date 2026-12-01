@@ -19,6 +19,7 @@ import shutil
 import sqlite3
 import zipfile
 import glob
+import tarfile
 
 from dictmaster.util import mkdir_p, CancelableThread, FLAGS
 
@@ -37,6 +38,22 @@ class Unzipper(CancelableThread):
     def zfile_filter(self, zfilename): return True
     def zfile_resfilter(self, zfilename): return False
 
+    def archive_files(self, filename):
+        if zipfile.is_zipfile(filename):
+            with zipfile.ZipFile(filename) as archive:
+                for name in archive.namelist():
+                    if not name.endswith("/"):
+                        yield name, archive.read(name)
+            return
+
+        with tarfile.open(filename, "r:*") as archive:
+            for member in archive.getmembers():
+                if member.isfile():
+                    stream = archive.extractfile(member)
+                    if stream is not None:
+                        with stream:
+                            yield member.name, stream.read()
+
     def run(self):
         conn = sqlite3.connect(self.plugin.output_db)
         c = conn.cursor()
@@ -52,20 +69,20 @@ class Unzipper(CancelableThread):
             "flag": FLAGS["ZIP_FETCHER"] | FLAGS["FETCHED"],
             "nonflag": FLAGS["PROCESSED"]
         }):
-            with zipfile.ZipFile(zfile) as z:
-                for n in filter(self.zfile_filter, z.namelist()):
+            for n, data in self.archive_files(zfile):
+                if self.zfile_filter(n):
                     dest = os.path.join(uzdirname, n)
                     destdir = os.path.dirname(dest)
                     mkdir_p(destdir)
                     if not os.path.isdir(dest):
-                        with open(dest, 'wb') as f: f.write(z.read(n))
+                        with open(dest, 'wb') as f: f.write(data)
                     c.execute('''
                         INSERT INTO raw (uri, flag)
                         VALUES (?,?)
                     ''', (dest, FLAGS["FILE"]))
-                for n in filter(self.zfile_resfilter, z.namelist()):
+                if self.zfile_resfilter(n):
                     dest = os.path.join(resdirname, os.path.basename(n))
-                    with open(dest, 'wb') as f: f.write(z.read(n))
+                    with open(dest, 'wb') as f: f.write(data)
             c.execute('''
                 UPDATE raw
                 SET flag=?

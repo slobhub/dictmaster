@@ -14,7 +14,6 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import os
 import re
 import glob
 import shutil
@@ -578,10 +577,12 @@ class Plugin(BasePlugin):
         super().__init__(dirname)
         self.stages['Fetcher'] = ZipFetcher(self)
         self.stages['Unzipper'] = GcideUnzipper(self)
-        self.stages['Processor'] = GcideProcessor("p", self, charset="windows-1252")
+        self.stages['Processor'] = GcideProcessor(
+            "p", self, charset="windows-1252", auto_synonyms=False
+        )
 
     def post_setup(self, cursor):
-        url = "ftp://ftp.halifax.rwth-aachen.de/gnu/gcide/gcide-latest.zip"
+        url = "https://ftp.gnu.org/gnu/gcide/gcide-0.54.tar.gz"
         cursor.execute('''
             INSERT INTO raw (uri, flag)
             VALUES (?,?)
@@ -611,18 +612,32 @@ class GcideProcessor(HtmlContainerProcessor):
         if self._last_container != None:
             Processor.append(self, *self._last_container)
 
-    def do_html_alts(self, dt_html, dd, term):
+    def do_html_alts(self, dd, term):
         d = pq(dd)
         alts = []
-        regex = [[r"[\"`\*']",""]]
-        for hw in d.find("hw"):
-            candidate = d(hw).text().strip().lower()
-            for r in regex:
-                candidate = re.sub(r[0],r[1],candidate)
-            candidate = candidate.strip()
-            if candidate != term and candidate != "":
+        for hw in d.find("hw, asp, altname, decf, col, colf, conjf"):
+            candidate = self.normalize_headword(hw)
+            if candidate and candidate.casefold() != term.casefold():
                 alts.append(candidate)
         return alts
+
+    def normalize_headword(self, element):
+        d = pq(element)
+        for entity in d.find("entity"):
+            value = d(entity).text()
+            if value in entities:
+                d(entity).replaceWith(entities[value])
+        for unicode_char in d.find("unicode"):
+            value = d(unicode_char).text().strip().lower()
+            if value == "d8":
+                d(unicode_char).replaceWith("")
+            else:
+                d(unicode_char).replaceWith(chr(int(value, 16)))
+        for greek in d.find("grk"):
+            d(greek).replaceWith(greek_translit(d(greek).text()))
+        text = d.text()
+        text = re.sub(r'["*`]', "", text)
+        return re.sub(r"\s+", " ", text).strip()
 
     def do_pre_html(self, encoded_str):
         data = encoded_str.decode("windows-1252")
@@ -649,15 +664,11 @@ class GcideProcessor(HtmlContainerProcessor):
         return data.encode("windows-1252")
 
     def do_html_term(self, doc):
-        term = doc("hw").eq(0).text().strip()
-        regex = [
-            [r"[\"`\*']",""]
-        ]
-        for r in regex:
-            term = re.sub(r[0], r[1], term)
-        return term.lower()
+        for element in doc.find("hw, asp, decf"):
+            return self.normalize_headword(element)
+        return ""
 
-    def do_html_definition(self, dt_html, html, term):
+    def do_html_definition(self, html, term):
         try:
             if not html.html():
                 return ""
@@ -714,7 +725,9 @@ class GcideProcessor(HtmlContainerProcessor):
                     .html(d(pos).html()).outerHtml()
             )
 
-        for m in html.find("mark,fld,conjf,plw,adjf,altname,sig,usedfor"):
+        for m in html.find(
+            "mark,fld,conjf,plw,adjf,altname,sig,usedfor,asp,decf,col,colf"
+        ):
             d(m).replaceWith(
                 d("<span/>").css("color", "#00b")
                     .html(d(m).html()).outerHtml()
