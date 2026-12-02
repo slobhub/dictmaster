@@ -632,11 +632,27 @@ class GcideProcessor(HtmlContainerProcessor):
     def do_html_alts(self, dd, term):
         d = pq(dd)
         alts = []
-        for hw in d.find("hw, asp, altname, decf, col, colf, conjf"):
-            candidate = self.normalize_headword(hw)
-            if candidate and candidate.casefold() != term.casefold():
+        index_tags = (
+            "hw, asp, altname, altnpluf, decf, gcide-col, colf, conjf, spn, prod, "
+            "chform, person, stype, plw, singw, adjf, wf"
+        )
+        for headword in d.find(index_tags):
+            candidate = self.normalize_headword(headword)
+            if not candidate:
+                continue
+            if candidate.casefold() != term.casefold():
                 alts.append(candidate)
+            normalized = self.normalize_index_term(candidate)
+            if normalized and normalized.casefold() != term.casefold():
+                alts.append(normalized)
         return alts
+
+    def normalize_index_term(self, term):
+        """Apply dict-gcide's punctuation cleanup for searchable headwords."""
+        return "".join(
+            char for char in term
+            if char.isalnum() or char in " -'"
+        ).strip()
 
     def normalize_headword(self, element):
         d = pq(element)
@@ -667,7 +683,8 @@ class GcideProcessor(HtmlContainerProcessor):
             [r"(?i)\\'([0-9a-f]{2})", r"<unicode>\1</unicode>"],
             [r"(?i)(\[?)<(/?)source>(\]?)", r"\3<\2source>\1"],
             [r"(?i)( \})?<(/?)mhw>(\{ )?", r""],
-            [r"(?i)<(/?)(def|rj|note|cs|mcol|col|syn|ety|cref|cd|vmorph|amorph|plu|ecol|specif|wordforms|usage)>", r""],
+            [r"(?i)<(/?)col>", r"<\1gcide-col>"],
+            [r"(?i)<(/?)(def|rj|note|cs|mcol|syn|ety|cref|cd|vmorph|amorph|plu|ecol|specif|wordforms|usage)>", r""],
             [r"(?i)<(/?)(qex|sn|sd)>", r"<\1b>"],
             [r"(?i)<(/?)(qau|au)>", r"<\1small>"],
             [r"(?i)<(/?)(ex|xex|it|ptcl|contr|ant)>", r"<\1i>"],
@@ -742,9 +759,9 @@ class GcideProcessor(HtmlContainerProcessor):
                     .html(d(pos).html()).outerHtml()
             )
 
-        for m in html.find(
-            "mark,fld,conjf,plw,adjf,altname,sig,usedfor,asp,decf,col,colf"
-        ):
+        for m in reversed(list(html.find(
+            "mark,fld,conjf,plw,adjf,altname,sig,usedfor,asp,decf,gcide-col,colf"
+        ))):
             d(m).replaceWith(
                 d("<span/>").css("color", "#00b")
                     .html(d(m).html()).outerHtml()
