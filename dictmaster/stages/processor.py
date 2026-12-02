@@ -92,21 +92,31 @@ class Processor(CancelableThread):
 
     def process(self): pass
 
-    def append(self, term, definition, alts=[]):
-        term, definition = term.strip(), definition.strip()
-        if term == "" or definition == "":
+    def append(self, term, definition, alts=None, content_type=None):
+        term = term.strip()
+        if isinstance(definition, str):
+            definition = definition.strip()
+        elif isinstance(definition, (bytearray, memoryview)):
+            definition = bytes(definition)
+        elif not isinstance(definition, bytes):
+            raise TypeError("Dictionary content must be text or bytes")
+        if not term or not definition:
              return
+        if alts is None:
+            alts = []
+        if content_type is None:
+            content_type = self.plugin.get_content_type(term, definition)
         if len(alts) == 0:
             m = re.search(r"^(.*)\([0-9]+\)$", term)
             if m != None:
                  alts = [m.group(1),m.group(1).lower()]
-        if self.auto_synonyms:
-            alts = find_synonyms(term,definition,alts)
+        if self.auto_synonyms and isinstance(definition, str):
+            alts = find_synonyms(term, definition, alts)
         alts = [a for a in set(alts) if a != term]
         self._c.execute('''
-            INSERT INTO dict(word,def,rawid)
-            VALUES (?,?,?)
-        ''', (term, definition, self._curr_row["id"]))
+            INSERT INTO dict(word,def,content_type,rawid)
+            VALUES (?,?,?,?)
+        ''', (term, definition, content_type, self._curr_row["id"]))
         tmp_id = self._c.lastrowid
         self._c.executemany('''
             INSERT INTO synonyms(wid,syn)

@@ -18,9 +18,8 @@ import os
 import shutil
 import sqlite3
 
-from pyglossary.glossary import Glossary
-
-from dictmaster.util import mkdir_p, CancelableThread, FLAGS, remove_accents
+from dictmaster.util import mkdir_p, CancelableThread, FLAGS
+from dictmaster.slob_tags import TAG_LABEL, TAG_URI
 
 class BasePlugin(CancelableThread):
     stages = {
@@ -34,6 +33,7 @@ class BasePlugin(CancelableThread):
     output_db = ""
     dictname = ""
     enumerate = True
+    slob_tags = {}
 
     def __init__(self, dirname, popts=[]):
         super().__init__()
@@ -64,7 +64,8 @@ class BasePlugin(CancelableThread):
                 CREATE TABLE dict (
                     id INTEGER PRIMARY KEY,
                     word TEXT,
-                    def TEXT,
+                    def BLOB,
+                    content_type TEXT NOT NULL,
                     rawid INTEGER
                 )
             ''');
@@ -174,11 +175,12 @@ class BasePlugin(CancelableThread):
             INSERT INTO TempDict (id, MaxId)
             SELECT k.id, q.MaxId
             FROM dict k
-            JOIN (SELECT MAX(d.id) as MaxId, d.word, d.def
+            JOIN (SELECT MAX(d.id) as MaxId, d.word, d.def, d.content_type
                   FROM dict d
-                  GROUP BY d.word,d.def) q
+                  GROUP BY d.word,d.def,d.content_type) q
             ON q.word = k.word
             AND q.def = k.def
+            AND q.content_type = k.content_type
         ''')
         affected = self._c.execute('''
             SELECT COUNT(*) FROM TempDict WHERE MaxId <> id
@@ -230,67 +232,104 @@ class BasePlugin(CancelableThread):
                 ''', [("%s(%d)" % (key, j + 1), wid) for j, wid in enumerate(dups)])
 
     def dupidx_cat(self):
-        """ Concatenate all dict entries for each term """
-        lines = self._c.execute('''SELECT id, word, def FROM dict''')
+        """Concatenate duplicate terms only when their content types agree."""
+        lines = self._c.execute(
+            "SELECT id, word, def, content_type FROM dict"
+        )
         data = {}
-        for entry in lines:
-            if entry[1] not in data:
-                data[entry[1]] = {
-                    "id": entry[0],
-                    "def": entry[2],
-                    "dups": []
-                }
+        for entry_id, word, definition, content_type in lines:
+            key = (word, content_type)
+            if key not in data:
+                data[key] = {"id": entry_id, "def": definition, "dups": []}
             else:
-                data[entry[1]]["dups"].append(entry[0])
-                data[entry[1]]["def"] += entry[2]
-        no = len(data.keys())
-        for i,key in enumerate(data.keys()):
+                data[key]["dups"].append(entry_id)
+                data[key]["def"] += definition
+        no = len(data)
+        for i, key in enumerate(data):
             value = data[key]
-            self._status = "Concatenating ambivalent entries %d of %d..." % (i,no)
-            if len(value["dups"]) > 0:
-                self._c.executemany('''
-                    DELETE FROM dict WHERE id=?
-                ''', [(d,) for d in value["dups"]])
-                self._c.executemany('''
-                    UPDATE synonyms
-                    SET wid=?
-                    WHERE wid=?
-                ''', [(value["id"],d) for d in value["dups"]])
-                self._c.execute('''
-                    UPDATE dict
-                    SET def=?
-                    WHERE id=?
-                ''', (value["def"],value["id"]))
+            self._status = "Concatenating ambivalent entries %d of %d..." % (i, no)
+            if value["dups"]:
+                self._c.executemany(
+                    "DELETE FROM dict WHERE id=?",
+                    [(entry_id,) for entry_id in value["dups"]],
+                )
+                self._c.executemany(
+                    "UPDATE synonyms SET wid=? WHERE wid=?",
+                    [(value["id"], entry_id) for entry_id in value["dups"]],
+                )
+                self._c.execute(
+                    "UPDATE dict SET def=? WHERE id=?",
+                    (value["def"], value["id"]),
+                )
+
+    def get_content_type(self, word, definition):
+        """Return the MIME type for one dictionary entry."""
+        return "text/html; charset=utf-8"
+
+    def get_slob_tags(self, label=None):
+        """Return SLOB metadata, with plugin-specific tags overriding defaults."""
+        plugin_id = self.__class__.__module__.rsplit(".", 1)[-1]
+        tags = {
+            TAG_LABEL: label or self.dictname or plugin_id,
+            TAG_URI: plugin_id,
+        }
+        tags.update(self.slob_tags)
+        return tags
 
     def export(self):
-        fname = os.path.join(self.output_directory, "stardict.ifo")
+        from pyglossary.plugins.aard2_slob._writer import Writer as SlobWriter
+
+        plugin_id = self.__class__.__module__.rsplit(".", 1)[-1]
+        filename = f"{plugin_id}.slob"
+        output_path = os.path.join(self.output_directory, filename)
+        temporary_path = output_path + ".tmp"
+        if os.path.exists(temporary_path):
+            os.unlink(temporary_path)
+
         with sqlite3.connect(self.output_db) as conn:
             c = conn.cursor()
-            info = {}; data = []
-            for row in c.execute('''SELECT key,value FROM info''').fetchall():
-                info[row[0]]=row[1]
-            c.execute('''SELECT word,def,id FROM dict''')
-            rows = c.fetchall()
-            no = len(rows)
-            syns = c.execute('''SELECT syn,wid FROM synonyms''').fetchall()
-            syn_list = {wid: [] for word, definition, wid in rows}
-            [syn_list[wid].append(syn) for syn, wid in syns]
-            if "sametypesequence" in info:
-                defiFormat = info["sametypesequence"]
-            else:
-                defiFormat = "h"
+            info = dict(c.execute("SELECT key, value FROM info").fetchall())
+            rows = c.execute(
+                "SELECT word, def, content_type, id FROM dict"
+            ).fetchall()
+            synonyms = c.execute("SELECT syn, wid FROM synonyms").fetchall()
 
-            # this command should only be called once
-            if Glossary.plugins == {}:
-                Glossary.init()
+        synonyms_by_entry = {entry_id: [] for _, _, _, entry_id in rows}
+        for synonym, entry_id in synonyms:
+            synonyms_by_entry[entry_id].append(synonym)
 
-            g = Glossary()
-            for i, (word, definition, wid) in enumerate(rows):
-                self._status = "Reading from db entry %d of %d..." % (i,no)
-                g.addEntryObj(g.newEntry(
-                    [word] + syn_list[wid],
-                    definition,
-                    defiFormat=defiFormat))
-            self._status = "Writing to output file..."
-            g.setInfo("bookname", info["bookname"])
-            g.write(fname, "Stardict")
+        writer = SlobWriter(
+            temporary_path,
+            workdir=self.output_directory,
+            compression="zlib",
+            max_redirects=0,
+        )
+        try:
+            for tag, value in self.get_slob_tags(info.get("bookname")).items():
+                if value is not None:
+                    writer.tag(tag, str(value))
+
+            total = len(rows)
+            for index, (word, definition, content_type, entry_id) in enumerate(
+                rows, start=1
+            ):
+                self._status = f"Writing SLOB entry {index} of {total}..."
+                blob = (
+                    definition
+                    if isinstance(definition, bytes)
+                    else definition.encode("utf-8")
+                )
+                writer.add(
+                    blob,
+                    word,
+                    *synonyms_by_entry[entry_id],
+                    content_type=content_type,
+                )
+            self._status = "Finalizing SLOB file..."
+            writer.finalize()
+            os.replace(temporary_path, output_path)
+        except BaseException:
+            writer.close()
+            if os.path.exists(temporary_path):
+                os.unlink(temporary_path)
+            raise

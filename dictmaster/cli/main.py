@@ -60,5 +60,5 @@ def cli_main():
     if not plugin._canceled:
         broadcast("Optimize data...")
         plugin.optimize_data()
-        broadcast("Export as StarDict file...")
+        broadcast("Export as SLOB file...")
         plugin.export()

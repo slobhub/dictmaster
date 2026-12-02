@@ -22,6 +22,9 @@ from pyquery import PyQuery as pq
 
 from dictmaster.util import FLAGS
 from dictmaster.plugin import BasePlugin
+from dictmaster.slob_tags import (
+    TAG_COPYRIGHT, TAG_LABEL, TAG_LICENSE_NAME, TAG_LICENSE_URL, TAG_SOURCE, TAG_URI,
+)
 from dictmaster.stages.fetcher import ZipFetcher
 from dictmaster.stages.unzipper import Unzipper
 from dictmaster.stages.processor import HtmlContainerProcessor, Processor
@@ -572,6 +575,20 @@ xlit = [
 class Plugin(BasePlugin):
     dictname = "GNU Collaborative International Dictionary of English"
     enumerate = False
+    slob_tags = {
+        TAG_LABEL: "GNU Collaborative International Dictionary of English (GCIDE)",
+        TAG_URI: "gcide",
+        TAG_COPYRIGHT: (
+            "GCIDE 0.54. Copyright © 1992–2012 Patrick J. Cassidy; "
+            "Copyright © 2012–2024 Sergey Poznyakoff and GCIDE contributors."
+        ),
+        TAG_SOURCE: "https://ftp.gnu.org/gnu/gcide/gcide-0.54.tar.gz",
+        TAG_LICENSE_NAME: "GNU General Public License version 3 or later",
+        TAG_LICENSE_URL: "https://www.gnu.org/licenses/gpl-3.0.html",
+    }
+
+    def get_content_type(self, word, definition):
+        return "text/html; charset=utf-8"
 
     def __init__(self, dirname, popts=[]):
         super().__init__(dirname)

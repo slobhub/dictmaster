@@ -60,9 +60,8 @@ with the `--popts OPTIONS` parameter, e.g.:
 If a plugin asks for a word list file have a look into the `thirdparty`
 directory where some lists are provided.
 
-Your dictionary data will be saved (by default) to `data/PLUGIN_NAME/stardict.*`
-in stardict format.
-(Note that for some dictionaries the directory `data/PLUGIN_NAME/res` is also needed.)
+Your dictionary data will be saved (by default) to `data/PLUGIN_NAME/PLUGIN_NAME.slob`
+in SLOB format.
 
 Interrupting the running process with Ctrl+C should gracefully cancel the process.
 From most parts of the download stage, dictmaster is able to recover and continue
