@@ -14,19 +14,32 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import base64
+import json
+import mimetypes
 import os
 import re
-import glob
-import shutil
+from datetime import datetime
+from html import escape
+from urllib.parse import urlsplit
 
+from bs4 import BeautifulSoup
 from pyquery import PyQuery as pq
 from lxml import etree
+import zipfile
 
 from dictmaster.util import FLAGS
 from dictmaster.plugin import BasePlugin
 from dictmaster.stages.fetcher import ZipFetcher
 from dictmaster.stages.unzipper import Unzipper
-from dictmaster.stages.processor import HtmlABProcessor
+from dictmaster.stages.processor import HtmlABProcessor, Processor
+from dictmaster.slob_tags import (
+    TAG_COPYRIGHT,
+    TAG_LABEL,
+    TAG_LICENSE_NAME,
+    TAG_SOURCE,
+    TAG_URI,
+)
 
 wfb_categories = [
     "Introduction",
@@ -40,6 +53,15 @@ wfb_categories = [
     "Military",
     "Transnational Issues"
 ]
+
+FACTBOOK_ARCHIVE_URL = (
+    "https://github.com/MilkMp/CIA-World-Factbooks-Archive-1990-2025/"
+    "releases/download/raw-sources-v1/factbook-json-2025.zip"
+)
+FACTBOOK_MEDIA_ARCHIVE_URL = (
+    "https://github.com/MilkMp/CIA-World-Factbooks-Archive-1990-2025/"
+    "releases/download/raw-sources-v1/factbook-2020.zip"
+)
 
 excluded_subcats = [
     "Map references",
@@ -321,23 +343,33 @@ for c in list(ctry_shorts.keys()):
     ctry_shorts[c.upper()] = ctry_shorts[c]
 
 class Plugin(BasePlugin):
-    dictname = "The World Factbook 2017"
+    dictname = "CIA World Factbook 2025"
+    slob_tags = {
+        TAG_LABEL: "CIA World Factbook 2025",
+        TAG_URI: "factbook",
+        TAG_COPYRIGHT: (
+            "The World Factbook 2025, Central Intelligence Agency. "
+            "U.S. Government work; public domain."
+        ),
+        TAG_LICENSE_NAME: "Public domain (U.S. Government work)",
+        TAG_SOURCE: FACTBOOK_ARCHIVE_URL,
+    }
 
     def __init__(self, dirname, popts=[]):
         super().__init__(dirname)
-        processor = FactbookProcessor(("li","li"), self, auto_synonyms=False)
+        processor = FactbookJsonProcessor(self)
         self.stages['Fetcher'] = ZipFetcher(self)
-        self.stages['Unzipper'] = FactbookUnzipper(self)
+        self.stages['Unzipper'] = FactbookJsonUnzipper(self)
         self.stages['Processor'] = processor
 
     def post_setup(self, cursor):
-        urls = [
-            "https://www.cia.gov/the-world-factbook/about/archives/download/factbook-2017.zip"
-        ]
-        cursor.executemany('''
-            INSERT INTO raw (uri, flag)
-            VALUES (?,?)
-        ''', [(url, FLAGS["ZIP_FETCHER"]) for url in urls])
+        cursor.executemany(
+            "INSERT INTO raw (uri, flag) VALUES (?, ?)",
+            [
+                (FACTBOOK_ARCHIVE_URL, FLAGS["ZIP_FETCHER"]),
+                (FACTBOOK_MEDIA_ARCHIVE_URL, FLAGS["ZIP_FETCHER"]),
+            ],
+        )
 
 class FactbookUnzipper(Unzipper):
     def zfile_filter(self, zfilename):
@@ -437,4 +469,171 @@ class FactbookProcessor(HtmlABProcessor):
             for cat in wfb_categories[1:]:
                 out += '<p><a href="bword://{0} {1}">{1}</a></p>'.format(curr_ctry, cat)
         return out
+
+
+class FactbookJsonUnzipper(Unzipper):
+    def zfile_filter(self, zfilename):
+        return zfilename.lower().endswith(".json") and "/" in zfilename
+
+    def zfile_resfilter(self, zfilename):
+        return re.search(
+            r"factbook-2020/attachments/(?:maps|flags|locator-maps)/"
+            r"[^/]+\.(?:jpg|jpeg|png|gif)$",
+            zfilename,
+            re.IGNORECASE,
+        ) is not None
+
+    def archive_files(self, filename):
+        if not zipfile.is_zipfile(filename):
+            yield from super().archive_files(filename)
+            return
+        with zipfile.ZipFile(filename) as archive:
+            for member in archive.infolist():
+                if member.is_dir():
+                    continue
+                if self.zfile_filter(member.filename) or self.zfile_resfilter(
+                    member.filename
+                ):
+                    yield member.filename, archive.read(member)
+
+
+class FactbookJsonProcessor(Processor):
+    _alias_fields = {
+        "conventional long form",
+        "conventional short form",
+        "local long form",
+        "local short form",
+        "abbreviation",
+    }
+
+    def process(self):
+        country = json.loads(self._curr_row["data"].decode("utf-8"))
+        name = country["name"].strip()
+        self.append(name, self.build_definition(country), self.get_aliases(country, name))
+
+    def build_definition(self, country):
+        parts = [f"<h1>{escape(country['name'])}</h1>"]
+
+        media = self.country_media(country)
+        if media["flag"]:
+            parts.append(
+                '<p><img style="max-width:100%;height:auto" '
+                f'src="{media["flag"]}" alt="Flag of {escape(country["name"])}"></p>'
+            )
+        metadata = []
+        region = country.get("region")
+        if region:
+            metadata.append(f"<b>Region:</b> {escape(region)}")
+        updated = self.format_update_date(country.get("updated"))
+        if updated:
+            metadata.append(f"<b>Last updated:</b> {escape(updated)}")
+        if metadata:
+            parts.append(f"<p>{'<br>'.join(metadata)}</p>")
+
+        sections = []
+        geography_maps = ""
+        for index, category in enumerate(country.get("categories", [])):
+            if category.get("title", "").casefold() == "geography":
+                geography_maps = "".join(
+                    f'<img style="max-width:100%;height:auto" src="{src}" '
+                    f'alt="{alt}">'
+                    for src, alt in (
+                        (media["locator"], f"Locator map for {country['name']}"),
+                        (media["map"], f"Map of {country['name']}"),
+                    )
+                    if src
+                )
+            rendered_fields = []
+            for field in category.get("fields", []):
+                content = field.get("content") or field.get("value") or ""
+                if not content.strip():
+                    continue
+                content = self.remove_dead_links(content)
+                title = escape(field.get("name", ""))
+                rendered_fields.append(f"<h3>{title}</h3>{content}")
+            if rendered_fields:
+                title = category.get("title", "")
+                anchor = f"category-{index}"
+                sections.append(
+                    (anchor, title, f'<h2 id="{anchor}">{escape(title)}</h2>'
+                     + "".join(rendered_fields))
+                )
+
+        if sections:
+            links = "".join(
+                f'<li><a href="#{anchor}">{escape(title)}</a></li>'
+                for anchor, title, _ in sections
+            )
+            parts.append(f"<h2>Contents</h2><ul>{links}</ul>")
+        if geography_maps:
+            parts.append(f"<p>{geography_maps}</p>")
+        parts.extend(section for _, _, section in sections)
+
+        return "\n".join(parts)
+
+    @staticmethod
+    def remove_dead_links(content):
+        if "<a" not in content.casefold():
+            return content
+        soup = BeautifulSoup(content, "html.parser")
+        for link in soup.find_all("a"):
+            href = link.get("href", "")
+            parsed = urlsplit(href)
+            host = (parsed.hostname or "").casefold()
+            is_external = (
+                parsed.scheme.casefold() in {"http", "https"}
+                and host
+                and host != "cia.gov"
+                and not host.endswith(".cia.gov")
+            )
+            if not is_external:
+                link.unwrap()
+        return str(soup)
+
+    @staticmethod
+    def format_update_date(value):
+        if not value:
+            return ""
+        try:
+            date = datetime.fromisoformat(value.replace("Z", "+00:00")).date()
+        except (AttributeError, TypeError, ValueError):
+            return ""
+        return f"{date.strftime('%B')} {date.day}, {date.year}"
+
+    def country_media(self, country):
+        resource_dir = os.path.join(self.plugin.output_directory, "res")
+        media_types = {"flag": "flag", "map": "map", "locator-map": "locator"}
+        result = {kind: "" for kind in media_types.values()}
+        for media in country.get("media", []):
+            kind = media_types.get(media.get("type"))
+            filename = os.path.basename(media.get("src", ""))
+            if not kind or not filename:
+                continue
+            path = os.path.join(resource_dir, filename)
+            if os.path.isfile(path):
+                mime_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+                with open(path, "rb") as image_file:
+                    encoded = base64.b64encode(image_file.read()).decode("ascii")
+                result[kind] = f"data:{mime_type};base64,{encoded}"
+        return result
+
+    def get_aliases(self, country, name):
+        aliases = []
+        seen = {name.casefold()}
+        for category in country.get("categories", []):
+            for field in category.get("fields", []):
+                if field.get("name", "").casefold() != "country name":
+                    continue
+                for subfield in field.get("subfields", []):
+                    if subfield.get("name", "").casefold() not in self._alias_fields:
+                        continue
+                    value = subfield.get("value") or subfield.get("content") or ""
+                    value = pq(value).text().strip()
+                    candidates = re.split(r"\s+or\s+", value, flags=re.IGNORECASE)
+                    for candidate in candidates:
+                        candidate = candidate.strip(" \t\r\n.,;")
+                        if candidate and candidate.casefold() not in seen:
+                            seen.add(candidate.casefold())
+                            aliases.append(candidate)
+        return aliases
 
