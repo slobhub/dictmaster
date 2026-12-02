@@ -346,7 +346,7 @@ class Plugin(BasePlugin):
     dictname = "CIA World Factbook 2025"
     slob_tags = {
         TAG_LABEL: "CIA World Factbook 2025",
-        TAG_URI: "factbook",
+        TAG_URI: "dev.muntashir.dictionary.factbook.2025",
         TAG_COPYRIGHT: (
             "The World Factbook 2025, Central Intelligence Agency. "
             "U.S. Government work; public domain."

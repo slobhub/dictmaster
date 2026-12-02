@@ -577,7 +577,7 @@ class Plugin(BasePlugin):
     enumerate = False
     slob_tags = {
         TAG_LABEL: "GNU Collaborative International Dictionary of English (GCIDE)",
-        TAG_URI: "gcide",
+        TAG_URI: "dev.muntashir.dictionary.gcide.en",
         TAG_COPYRIGHT: (
             "GCIDE 0.54. Copyright © 1992–2012 Patrick J. Cassidy; "
             "Copyright © 2012–2024 Sergey Poznyakoff and GCIDE contributors."
