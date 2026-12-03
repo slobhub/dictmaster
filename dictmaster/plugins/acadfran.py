@@ -1,130 +1,119 @@
 # This file is part of dictmaster
-# Copyright (C) 2018  Thomas Vogt
+# Copyright (C) 2018 Thomas Vogt
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
 # (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+from pathlib import Path
 import re
-from pyquery import PyQuery as pq
 
-from dictmaster.util import html_container_filter, FLAGS
 from dictmaster.plugin import BasePlugin
-from dictmaster.stages.fetcher import Fetcher
-from dictmaster.stages.processor import HtmlContainerProcessor
+from dictmaster.slob_tags import (
+    TAG_COPYRIGHT,
+    TAG_LABEL,
+    TAG_LICENSE_NAME,
+    TAG_LICENSE_URL,
+    TAG_SOURCE,
+    TAG_URI,
+)
+from dictmaster.stages.fetcher import ZipFetcher
+from dictmaster.stages.processor import Processor
+from dictmaster.stages.unzipper import Unzipper
+from dictmaster.util import FLAGS
 
-# TODO: Update for new web page: https://academie.atilf.fr/
-# The new API is JSON-based, no session cookies required:
-json_request_data = {
-    "range":  {"begin": 0, "end": 100},
-    "actions": [],
-    "query": {
-        "maxMatchSize": 16000,
-        "input": "match vedettesearch(//orth/hi,  BEGIN) = \"a.*\" %dc compound(//entryFree) = vedettesearch  \n",
-        "modifiers": ""
-    },
-    "format": "json+html"
-}
-json_response_data = {
-    "type": "compound",
-    "size": 3819,
-    "timeout": false,
-    "duration": 0,
-    "view": {"size": 1,"range": {"begin": 0,"end": 1}},
-    "source": {"type": "compound","size": 3819},
-    "metadata": {"datasets": ["word"]},
-    "results": [
-        {
-            "document": "aca8tei.xml",
-            "result": "..."  # main HTML content for single word is included here
-        }
-    ]
-}
+SOURCE_URL = (
+    "https://www.ebooksgratuits.com/stardict/"
+    "stardict-dico_result_38.xdxf-2.4.2.tar.bz2"
+)
+DICTIONARY_ID = "dev.muntashir.dictionary.academie.fr-1935"
+DICTIONARY_NAME = "Dictionnaire de l’Académie française (8e édition, 1935)"
 
-# TODO: Support version 9 from https://www.dictionnaire-academie.fr/
+SEE_REFERENCE_BREAK_RE = re.compile(
+    r"""(?is)\b(voyez)\s*<br\s*/?>\s*(<a\b[^>]*class=["']kref["'][^>]*>.*?</a>)"""
+)
 
-BASE_URL = "http://atilf.atilf.fr/dendien/scripts/generic"
-STEP_SIZE = 100
-CHARSET = "iso-8859-1"
 
 class Plugin(BasePlugin):
-    acadfran_vars = None
-    dictname = "Dictionnaires de l’Académie française : 8ème édition"
-
-    def __init__(self, dirname, popts=[]):
-        self.setup_session()
-        super().__init__(dirname)
-        self.stages['Fetcher'] = AcadfranFetcher(self, self.acadfran_vars)
-        self.stages['Processor'] = AcadfranProcessor("tr > td > div", self)
-
-    def setup_session(self):
-        if self.acadfran_vars is not None:
-            return
-        url = "%s/showps.exe?p=main.txt;host=interface_academie8.txt;java=no;" % BASE_URL
-        session_id = self.download_retry(url).decode(CHARSET)
-        session_id = session_id.replace("\n"," ").replace("\r","")
-        session_id = re.sub(r".*;s=([0-9]*);.*", r"\1", session_id)
-        url = "%s/cherche.exe?680;s=%s;;" % (BASE_URL, session_id)
-        postdata = b"var0=&var2=%2A&var3=%2A%21%21%2A&var5=%2A%21%21%2A"
-        #{ "var0" : "", "var2" : "*", "var3" : "*!!*", "var5" : "*!!*" }
-        wordcount, r_var = re.sub(
-            r".*;t=([0-9]+);r=([0-9]+);.*", r"\1,\2",
-            self.download_retry(url, postdata).decode(CHARSET)
-        ).split(",")
-        wordcount, r_var = int(wordcount), int(r_var)
-        self.acadfran_vars = {
-            "r": r_var,
-            "sid": session_id,
-            "cnt": wordcount
+    def __init__(self, dirname, popts=None):
+        self.dictname = DICTIONARY_NAME
+        self.slob_tags = {
+            TAG_LABEL: self.dictname,
+            TAG_URI: DICTIONARY_ID,
+            TAG_COPYRIGHT: (
+                "Dictionnaire de l’Académie française, 8e édition (1932–1935), "
+                "texte du domaine public. StarDict conversion by C. Durville, "
+                "based on the digitization by Ebooks libres et gratuits."
+            ),
+            TAG_SOURCE: "https://www.ebooksgratuits.com/details.php?book=1609",
+            TAG_LICENSE_NAME: "Public domain text; Ebooks libres et gratuits permits non-commercial use",
+            TAG_LICENSE_URL: "https://www.ebooksgratuits.com/",
         }
+        super().__init__(dirname)
+        self.stages["Fetcher"] = ZipFetcher(self)
+        self.stages["Unzipper"] = AcadfranUnzipper(self)
+        self.stages["Processor"] = AcadfranProcessor(self)
 
     def post_setup(self, cursor):
-        wordcount = self.acadfran_vars["cnt"]
-        cursor.executemany('''
-            INSERT INTO raw (uri, flag)
-            VALUES (?,?)
-        ''', [(i, FLAGS["RAW_FETCHER"]) for i in range(0,wordcount,STEP_SIZE)])
+        self.set_name(self.dictname, cursor=cursor)
+        cursor.execute(
+            "INSERT INTO raw (uri, flag) VALUES (?, ?)",
+            (SOURCE_URL, FLAGS["ZIP_FETCHER"]),
+        )
 
-class AcadfranFetcher(Fetcher):
-    class FetcherThread(Fetcher.FetcherThread): pass
-    def __init__(self, plugin, vars):
-        super().__init__(plugin)
-        def parse_uri_override(fthread, uri):
-            uri = int(uri)
-            return "{}/affiche.exe?{};s={};d={};f={},t={},r={};".format(
-                BASE_URL,
-                120 + uri/20,
-                vars["sid"],
-                uri + 1, uri + STEP_SIZE,
-                vars["cnt"],
-                vars["r"]
+
+class AcadfranUnzipper(Unzipper):
+    _extensions = {".ifo", ".idx", ".syn", ".dz"}
+
+    def zfile_filter(self, filename):
+        return Path(filename).suffix.casefold() in self._extensions
+
+
+class AcadfranProcessor(Processor):
+    def __init__(self, plugin):
+        super().__init__(plugin, auto_synonyms=False)
+        self._loaded = False
+
+    def process(self):
+        source = Path(self._curr_row["uri"])
+        if source.suffix.casefold() != ".ifo" or self._loaded:
+            return
+
+        from pyglossary.glossary import Glossary
+
+        if not Glossary.plugins:
+            Glossary.init()
+        glossary = Glossary()
+        glossary.read(str(source), format="Stardict", progressbar=False)
+
+        for entry in glossary._data:
+            if entry.isData():
+                continue
+
+            terms = entry.l_word
+            if isinstance(terms, str):
+                terms = [terms]
+            if not terms or not terms[0]:
+                continue
+
+            definition = entry.defi
+            if isinstance(definition, bytes):
+                definition = definition.decode("utf-8", errors="replace")
+            if not definition:
+                continue
+            definition = SEE_REFERENCE_BREAK_RE.sub(r"\1 \2", definition)
+
+            content_type = (
+                "text/html; charset=utf-8"
+                if entry.defiFormat in ("h", "html", "x")
+                else "text/plain; charset=utf-8"
             )
-        self.FetcherThread.parse_uri = parse_uri_override
-        self.FetcherThread.filter_data = html_container_filter(
-            "body > table", charset="windows-1252"
-        )
+            self.append(
+                terms[0],
+                definition,
+                alts=terms[1:],
+                content_type=content_type,
+            )
 
-class AcadfranProcessor(HtmlContainerProcessor):
-    def do_html_term(self, doc):
-        term = doc("B b font[color=blue]").eq(0).text().strip().lower()
-        return term
-
-    def do_html_definition(self, dt_html, html, term):
-        html.html(
-            re.sub(r"^ *\([0-9]+\) *", "", html.html())
-        )
-        doc = pq(html)
-        heading = html.find("B b font[color=blue]").parents("b").parents("b")
-        doc(heading).replaceWith("<p>%s</p>"%doc(heading).html())
-        for b in html.find("b b"): doc(b).replaceWith(doc(b).html())
-        return re.sub(r" *<br?/?> *$", "", html.html().strip())
-
+        self._loaded = True
