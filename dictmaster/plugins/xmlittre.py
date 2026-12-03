@@ -22,12 +22,17 @@ from pyquery import PyQuery as pq
 
 from dictmaster.util import FLAGS
 from dictmaster.plugin import BasePlugin
+from dictmaster.slob_tags import TAG_LABEL, TAG_URI
 from dictmaster.stages.fetcher import ZipFetcher
 from dictmaster.stages.unzipper import Unzipper
 from dictmaster.stages.processor import HtmlContainerProcessor
 
 class Plugin(BasePlugin):
-    dictname = "XMLittré, ©littre.org"
+    dictname = "Dictionnaire Émile Littré"
+    slob_tags = {
+        TAG_LABEL: dictname,
+        TAG_URI: "dev.muntashir.dictionary.littre.fr",
+    }
 
     def __init__(self, dirname, popts=[]):
         super().__init__(dirname)
@@ -93,7 +98,7 @@ class XmlittreProcessor(HtmlContainerProcessor):
                 )
         while len(html.find("rubrique")) > 0:
             for rubr in html.find("rubrique"):
-                h = d("<h2/>").text(d(rubr).attr("nom"))
+                h = d("<h3/>").text(d(rubr).attr("nom"))
                 d(rubr).replaceWith(
                     d("<div/>").html(
                         d(h).outerHtml() + d(rubr).html()
