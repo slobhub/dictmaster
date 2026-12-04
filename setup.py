@@ -24,6 +24,7 @@ setup(
         "html5lib",
         "pyglossary",
         "pyicu",
+        "PyYAML",
     ],
     scripts=["bin/dictmaster"],
     project_urls={ 'Source': 'https://framagit.org/tuxor1337/dictmaster', },
