@@ -22,6 +22,7 @@ Furthermore `dictmaster` is able to retrieve data from the following online sour
 * Diccionario de la lengua española (http://lema.rae.es/drae/)
 * GNU Collaborative International Dictionary of English (http://gcide.gnu.org.ua/)
 * Free On-line Dictionary of Computing (https://foldoc.org/)
+* CC-CEDICT (https://www.mdbg.net/chinese/dictionary?page=cc-cedict)
 * Online Etymology Dictionary (http://etymonline.com)
 * American Heritage Dictionary (https://ahdictionary.com)
 * Oxford Lexico English Dictionary Online (http://lexico.com)
