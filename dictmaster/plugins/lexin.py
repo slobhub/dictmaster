@@ -41,19 +41,19 @@ VARIANTS = {
     "sv-ara": {
         "file": "ara",
         "label": "LEXIN (Swedish–Arabic)",
-        "id": "dev.muntashir.dictionary.lexin.sv-ara",
+        "id": "dev.muntashir.dictionary.lexin.sv-ar",
         "target_language": "Arabic",
     },
     "sv-per": {
         "file": "per",
         "label": "LEXIN (Swedish–Persian)",
-        "id": "dev.muntashir.dictionary.lexin.sv-per",
+        "id": "dev.muntashir.dictionary.lexin.sv-fa",
         "target_language": "Persian",
     },
     "sv-som": {
         "file": "som",
         "label": "LEXIN (Swedish–Somali)",
-        "id": "dev.muntashir.dictionary.lexin.sv-som",
+        "id": "dev.muntashir.dictionary.lexin.sv-so",
         "target_language": "Somali",
     },
 }
