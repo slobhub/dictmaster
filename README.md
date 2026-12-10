@@ -17,6 +17,7 @@ Furthermore `dictmaster` is able to retrieve data from the following online sour
 * Digitales Wörterbuch der deutschen Sprache (http://www.dwds.de)
 * Georges, Pape (http://www.zeno.org)
 * Folkets Lexikon (http://folkets-lexikon.csc.kth.se/folkets/)
+* LEXIN (https://lexin.se/) (Swedish, Swedish–Arabic, Swedish–Persian, and Swedish–Somali)
 * OpenRussian (https://en.openrussian.org/) (Russian–English and Russian–German)
 * XMLittré (http://www.littre.org)
 * Dictionnaire de l'Académie Française (https://academie.atilf.fr/, **plugin broken**)

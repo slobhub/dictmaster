@@ -172,8 +172,7 @@ class Plugin(BasePlugin):
             TAG_COPYRIGHT: (
                 "OpenRussian dictionary data © OpenRussian contributors, licensed "
                 "under CC BY-SA 4.0. Example sentences are from Tatoeba and are "
-                "licensed under CC BY 2.0 FR; each example links to its source "
-                "sentence and contributor attribution. See the LICENSE entry."
+                "licensed under CC BY 2.0 FR. See the LICENSE entry."
             ),
             TAG_SOURCE: SOURCE_URL,
             TAG_LICENSE_NAME: "CC BY-SA 4.0 (OpenRussian); CC BY 2.0 FR (Tatoeba examples)",
